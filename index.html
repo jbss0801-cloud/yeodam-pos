@@ -135,12 +135,38 @@ details.day>summary .s{font-variant-numeric:tabular-nums;font-weight:700}
 .er{display:grid;grid-template-columns:minmax(0,1fr) 104px auto;gap:6px;align-items:center;padding:4px 0}
 .er.off input{opacity:.5}
 .er button{min-height:44px;font-weight:400;font-size:14px}
+#backup{margin-top:30px;padding-top:12px;border-top:3px double var(--ink)}
+#backup h3{margin:0 0 4px}
+#bk-note{margin:0 0 10px;color:var(--mute);font-size:14px}
+#bk-note.bad{color:var(--acc);font-weight:700}
+.bk{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.bk>*{flex:1 1 150px}
+.fb{display:grid;place-items:center;min-height:44px;border:1.5px solid var(--ink);border-radius:3px;font-weight:700;cursor:pointer;padding:0 14px;text-align:center}
+.bk-txt summary{cursor:pointer;color:var(--mute);font-size:14px;padding:8px 0}
+#bk-paste{width:100%;font:13px/1.4 var(--serif);background:var(--card);border:1px solid var(--line);border-radius:3px;padding:8px;color:inherit}
 #addm{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:22px;padding-top:12px;border-top:3px double var(--ink)}
 #addm h3{grid-column:1/-1;margin:0}
 #addm .full{grid-column:1/-1}
 #addm button{grid-column:1/-1}
 </style>
-<main id="v-hist" hidden></main>
+<main id="v-hist" hidden>
+  <div id="hist"></div>
+  <section id="backup">
+    <h3>백업</h3>
+    <p id="bk-note"></p>
+    <div class="bk">
+      <button type="button" id="bk-json">백업 파일 받기</button>
+      <button type="button" id="bk-csv">정산 내역 엑셀(CSV)</button>
+      <label class="fb">백업 불러오기<input type="file" id="bk-file" accept=".json,application/json" hidden></label>
+    </div>
+    <details class="bk-txt">
+      <summary>파일이 안 받아질 때 (텍스트로 백업·복원)</summary>
+      <div class="bk"><button type="button" id="bk-copy">백업 내용 복사</button></div>
+      <textarea id="bk-paste" rows="3" placeholder="복사해 둔 백업 내용을 여기에 붙여넣고 복원을 누르세요"></textarea>
+      <div class="bk"><button type="button" id="bk-restore">붙여넣은 내용으로 복원</button></div>
+    </details>
+  </section>
+</main>
 <main id="v-menu" hidden>
   <div id="editor"></div>
   <form id="addm">
@@ -389,7 +415,11 @@ function drawHist(){
   const keys=Object.keys(g).sort().reverse();
   h+=keys.map(k=>{const rs=g[k],sum=rs.reduce((s,r)=>s+r.total,0);
     return `<details class="day" data-d="${k}"${openDays.has(k)?' open':''}><summary><b>${bdayLabel(k)}</b><span>${rs.length}건</span><span class="s">${won(sum)}</span></summary>${rs.map(r=>`<div class="pr"><div class="ph"><b>${esc(r.name)}</b><span>${hhmm(r.paidAt)}</span><span class="amt">${won(r.total)}</span></div><div class="pl">${(r.lines||[]).map(l=>esc(l.n)+' ×'+l.q).join(' · ')}</div><button type="button" data-act="reopen" data-id="${esc(r.id)}">${isArmed('r'+r.id)?'정말 되돌리기':'되돌리기'}</button></div>`).join('')}</details>`;}).join('')||'<p class="hint">아직 결제 내역이 없어요.</p>';
-  $('v-hist').innerHTML=h;
+  $('hist').innerHTML=h;
+  const last=+store.get('yd-pos-backup')||0,n=Object.keys(PAID).length,nb=$('bk-note');
+  const old=!last||Date.now()-last>7*864e5;
+  nb.className=n&&old?'bad':'';
+  nb.textContent=last?`마지막 백업: ${bdayLabel(bday(last))} ${hhmm(last)}${n&&old?' · 일주일이 지났어요. 백업해 두세요.':''}`:(n?'아직 백업한 적이 없어요. 기기가 초기화되면 내역이 사라져요.':'아직 백업이 없어요.');
 }
 let editCats='';
 function drawEditor(){
@@ -452,6 +482,40 @@ $('addm').addEventListener('submit',e=>{
   $('aname').value='';$('aprice').value='';$('anew').value='';toast(n+' 추가됨');render();
 });
 document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset&&d.dataset.d){if(d.open)openDays.add(d.dataset.d);else openDays.delete(d.dataset.d);}},true);
+
+/* ---------- 백업 ---------- */
+const snapshot=()=>({app:'yeodam-pos',v:1,at:Date.now(),menu:Object.values(MENU),tabs:Object.values(TABS),paid:Object.values(PAID)});
+function download(name,text,type){
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+}
+function markBackup(){store.set('yd-pos-backup',String(Date.now()));render();}
+function restore(txt){
+  let o;try{o=JSON.parse(txt);}catch(_){toast('백업 내용을 읽을 수 없어요');return;}
+  if(!o||o.app!=='yeodam-pos'){toast('여담 POS 백업이 아니에요');return;}
+  let m=0,t=0,p=0;
+  (o.menu||[]).forEach(x=>{if(!x||!x.id)return;const id=String(x.id);MENU[id]={id,cat:String(x.cat||''),name:String(x.name||''),price:+x.price||0,ord:+x.ord||0,off:!!x.off};persistMenu(id);m++;});
+  (o.tabs||[]).forEach(x=>{if(!x||!x.id)return;const id=String(x.id);if(PAID[id])return;TABS[id]={id,name:String(x.name||''),items:{...(x.items||{})},openedAt:+x.openedAt||0};persistTab(id);t++;});
+  (o.paid||[]).forEach(x=>{if(!x||!x.id)return;const id=String(x.id);PAID[id]={id,name:String(x.name||''),lines:x.lines||[],items:x.items||{},total:+x.total||0,openedAt:+x.openedAt||0,paidAt:+x.paidAt||0};persistPaid(id);p++;});
+  toast(`불러왔어요 · 메뉴 ${m} · 주문 중 ${t} · 결제 ${p}건`);render();
+}
+const csvCell=v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
+$('bk-json').addEventListener('click',()=>{download(`yeodam-backup-${bday(Date.now())}.json`,JSON.stringify(snapshot()),'application/json');markBackup();toast('백업 파일을 받았어요');});
+$('bk-csv').addEventListener('click',()=>{
+  const rows=[['영업일','결제시각','손님','메뉴','단가','수량','금액']];
+  Object.values(PAID).filter(r=>!REOPEN[r.id]).sort((a,b)=>a.paidAt-b.paidAt).forEach(r=>(r.lines||[]).forEach(l=>rows.push([bday(r.paidAt),hhmm(r.paidAt),r.name,l.n,l.p,l.q,l.p*l.q])));
+  if(rows.length===1){toast('결제 내역이 아직 없어요');return;}
+  download(`yeodam-sales-${bday(Date.now())}.csv`,'\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv;charset=utf-8');
+  toast('엑셀용 파일을 받았어요');
+});
+$('bk-file').addEventListener('change',e=>{
+  const f=e.target.files&&e.target.files[0];if(!f)return;
+  const r=new FileReader();r.onload=()=>{restore(String(r.result||''));e.target.value='';};r.readAsText(f);
+});
+$('bk-copy').addEventListener('click',()=>{
+  navigator.clipboard.writeText(JSON.stringify(snapshot())).then(()=>{markBackup();toast('복사했어요. 메모 앱 등에 붙여넣어 보관하세요');}).catch(()=>toast('복사하지 못했어요'));
+});
+$('bk-restore').addEventListener('click',()=>{const v=$('bk-paste').value.trim();if(!v){toast('붙여넣은 내용이 없어요');return;}restore(v);$('bk-paste').value='';});
 
 /* ---------- 시작 ---------- */
 showView();draw();
