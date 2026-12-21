@@ -1,0 +1,11 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 근무자 공용 계정으로 로그인한 경우에만 읽고 쓸 수 있습니다.
+    // 아래 이메일을 config.js의 STAFF_EMAIL과 똑같이 바꾸세요.
+    match /{document=**} {
+      allow read, write: if request.auth != null
+        && request.auth.token.email == 'staff@yeodam.example';
+    }
+  }
+}
